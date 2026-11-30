@@ -7,14 +7,15 @@ import path from 'path'
 import fs from 'fs'
 import { createRequire } from 'module'
 
-const cjsRequire = createRequire(import.meta.url)
+const require = createRequire(import.meta.url)
 const exec = promisify(execCb)
 
 // 1. Setup CLI
-import { parseCliArguments } from './cliArgs.js'
-export { parseCliArguments, bootTerminalCockpit } from './cliArgs.js'
-
-program.option('--first').option('-t, --separator <char>')
+program
+    .option('--first')
+    .option('-t, --separator <char>')
+    .option('--boot-switchboard')
+    .option('--headless')
 program.parse(process.argv)
 const options = program.opts()
 
@@ -120,18 +121,33 @@ const init = async () => {
     global.window = global as any
     ;(global as any).PIVOTS = (global as any).PIVOTS || {}
 
-    const cliArgs = parseCliArguments(process.argv)
-    const idx = options.separator || cliArgs.targetPackage
+    const idx = options.separator
     if (idx) console.log(`   Targeting: ${idx}`)
 
     const libPath = path.resolve(import.meta.dirname, './dist/995.library')
     const existingPackages = getExistingPackages()
 
     try {
-        const LIBRARY = cjsRequire(path.join(libPath, 'hunt'))
+        const LIBRARY = require(path.join(libPath, 'hunt'))
         global.LIBRARY = LIBRARY
+        ;(globalThis as any).LIBRARY = LIBRARY
 
-        const LIBRARY_ACTION = cjsRequire(
+        // Task 5.2: Thin delegation to 00.library.unit BOOT_SWITCHBOARD when requested
+        // Keeps apps/995.library/995.library/** untouched while allowing unified boot.
+        try {
+            const BOOT_ACTION = '[Library action] Boot Switchboard'
+            if (process.argv.includes('--boot-switchboard') || process.argv.includes('--headless')) {
+                await LIBRARY.hunt(BOOT_ACTION, {
+                    startDir: process.cwd(),
+                    headless: process.argv.includes('--headless'),
+                })
+                if (process.argv.includes('--headless')) return
+            }
+        } catch {
+            // Fall through to legacy schema-driven runner on boot harness absence
+        }
+
+        const LIBRARY_ACTION = require(
             path.join(libPath, '00.library.unit/library.action'),
         )
 
@@ -143,7 +159,7 @@ const init = async () => {
         })
 
         const identity = getRootIdentity()
-        const CONSOLE_ACTION_LIBRARY = cjsRequire(
+        const CONSOLE_ACTION_LIBRARY = require(
             path.join(libPath, '83.console.unit/console.action'),
         )
         const cnsBit = await LIBRARY.hunt(CONSOLE_ACTION_LIBRARY.READ_CONSOLE, {
@@ -168,7 +184,7 @@ const init = async () => {
             if (logWidget.screen) logWidget.screen.render()
         }
 
-        const MENU_ACTION_LIBRARY = cjsRequire(
+        const MENU_ACTION_LIBRARY = require(
             path.join(libPath, '98.menu.unit/menu.action'),
         )
 
@@ -213,7 +229,7 @@ const init = async () => {
                 }
 
                 const huntModulePath = path.join(pkgDistPath, 'hunt')
-                const MODULE = cjsRequire(huntModulePath)
+                const MODULE = require(huntModulePath)
                 const instance = MODULE.default || MODULE
 
                 // Inject into global namespace & central pivot registry
@@ -238,7 +254,7 @@ const init = async () => {
                     continue
                 }
 
-                const MENU_ACTION = cjsRequire(menuActionPath)
+                const MENU_ACTION = require(menuActionPath)
 
                 // Mount sub-menu into root Blessed navigation
                 await LIBRARY.hunt(MENU_ACTION_LIBRARY.ROUTE_MENU, {
@@ -268,6 +284,21 @@ const init = async () => {
                     idx: 'cns00',
                     src: `:: [WARN] Skipping pivot [${pkg.name}]: ${err.message}`,
                 })
+            }
+        }
+
+        // Discover & mount sibling fleet pivots across $FLEET_ROOT only when running in sovereign 995.library
+        const activeRepoName = path.basename(
+            path.resolve(import.meta.dirname, '../..'),
+        )
+        if (activeRepoName === '995.library') {
+            try {
+                await LIBRARY.hunt('[Library action] Discover Fleet Pivots', {
+                    startDir: import.meta.dirname,
+                    registerMenus: true,
+                })
+            } catch {
+                // Fail-closed: continue with local pivots if fleet discovery encounters an error
             }
         }
 
@@ -315,7 +346,7 @@ const init = async () => {
                     fs.existsSync(menuActionPath + '.ts') ||
                     fs.existsSync(menuActionPath)
                 ) {
-                    const TARGET_ACTION = cjsRequire(menuActionPath)
+                    const TARGET_ACTION = require(menuActionPath)
                     await (global as any)[target.globalKey].hunt(
                         TARGET_ACTION.INIT_MENU,
                         {
@@ -376,6 +407,4 @@ const main = async () => {
     }
 }
 
-if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
-    main()
-}
+main()
